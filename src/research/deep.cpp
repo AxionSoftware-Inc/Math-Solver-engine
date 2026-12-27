@@ -1,4 +1,5 @@
 #include "opforge/research/deep.hpp"
+#include "opforge/utility/json.hpp"
 
 #include "opforge/patterns/analyzer.hpp"
 
@@ -54,7 +55,34 @@ DeepCampaignReport run_campaign(const atlas::Atlas& atlas,const DeepBaseline& ba
     if(!changed){++report.stagnation_events;report.decisions.push_back("stagnation: agenda moved away from unchanged leads");if(report.stagnation_events>=2){report.stopping_reason="information_gain_below_threshold";break;}}
     // Discovery is structural-only. Numerical experiments/refinements remain zero here.
   }
-  if(report.stopping_reason.empty())report.stopping_reason=report.actions_executed>=config.max_actions_per_campaign?"action_budget_exhausted":"cycle_budget_exhausted";classify_counts(report);std::map<std::string,int> duplicate_actions;for(const auto& action:report.actions)++duplicate_actions[action];for(const auto& [_,count]:duplicate_actions)if(count>1)report.repeated_experiments+=count-1;report.duplicate_rate=report.actions.empty()?0.0:static_cast<double>(report.repeated_experiments)/report.actions.size();report.stagnation_rate=report.actions.empty()?0.0:static_cast<double>(report.stagnation_events)/report.actions.size();int independent=0;for(const auto& lead:report.leads)independent+=static_cast<int>(std::count_if(lead.evidence.begin(),lead.evidence.end(),[](const auto& evidence){return evidence.independent;}));report.average_evidence_channels=report.leads.empty()?0.0:static_cast<double>(independent)/report.leads.size();report.cpu_runtime_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();return report;
+  if (report.stopping_reason.empty())
+    report.stopping_reason = report.actions_executed >= config.max_actions_per_campaign
+                                 ? "action_budget_exhausted"
+                                 : "cycle_budget_exhausted";
+  classify_counts(report);
+  std::map<std::string, int> duplicate_actions;
+  for (const auto& action : report.actions) ++duplicate_actions[action];
+  for (const auto& [_, count] : duplicate_actions) {
+    if (count > 1) report.repeated_experiments += count - 1;
+  }
+  report.duplicate_rate = report.actions.empty()
+                              ? 0.0
+                              : static_cast<double>(report.repeated_experiments) / report.actions.size();
+  report.stagnation_rate = report.actions.empty()
+                               ? 0.0
+                               : static_cast<double>(report.stagnation_events) / report.actions.size();
+  int independent = 0;
+  for (const auto& lead : report.leads) {
+    independent += static_cast<int>(std::count_if(
+        lead.evidence.begin(), lead.evidence.end(),
+        [](const auto& evidence) { return evidence.independent; }));
+  }
+  report.average_evidence_channels = report.leads.empty()
+                                         ? 0.0
+                                         : static_cast<double>(independent) / report.leads.size();
+  report.cpu_runtime_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  return report;
 }
 
 DeepDiscoveryReport DeepDiscoveryEngine::run(const atlas::Atlas& atlas,const DeepDiscoveryConfig& config) const {const auto start=std::chrono::steady_clock::now();DeepDiscoveryReport report;report.baseline=freeze_baseline(atlas);const std::array<DeepStrategy,4> strategies={DeepStrategy::StructureFirst,DeepStrategy::FailureFirst,DeepStrategy::SchemaFirst,DeepStrategy::FalsificationFirst};for(int i=0;i<config.campaigns&&i<static_cast<int>(strategies.size());++i){if(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()>config.max_runtime_ms)break;report.campaigns.push_back(run_campaign(atlas,report.baseline,strategies[i],config.seed+static_cast<unsigned>(i*101),config));}
@@ -75,5 +103,5 @@ DeepDiscoveryReport DeepDiscoveryEngine::run(const atlas::Atlas& atlas,const Dee
   }for(const auto& campaign:report.campaigns){report.external_check_candidates+=campaign.external_check_candidates;report.serious_candidates+=campaign.serious_candidates;report.falsified_leads+=campaign.falsified_leads;report.under_specified_leads+=campaign.under_specified_leads;report.prediction_success_rate+=campaign.prospective_predictions==0?0.0:static_cast<double>(campaign.prediction_successes)/campaign.prospective_predictions;report.out_of_sample_recovery_rate+=campaign.out_of_sample_attempts==0?0.0:static_cast<double>(campaign.out_of_sample_recoveries)/campaign.out_of_sample_attempts;report.correction_success_rate+=campaign.correction_successes;report.duplicate_rate+=campaign.duplicate_rate;report.stagnation_rate+=campaign.stagnation_rate;for(const auto& lead:campaign.leads)if((lead.status==DeepLeadStatus::ExternalCheckCandidate||lead.status==DeepLeadStatus::SeriousCandidate)&&report.top_dossiers.size()<3)report.top_dossiers.push_back(lead);}const double count=std::max<size_t>(1,report.campaigns.size());report.prediction_success_rate/=count;report.out_of_sample_recovery_rate/=count;report.duplicate_rate/=count;report.stagnation_rate/=count;report.cross_campaign_recurrence=report.consensus.empty()?0.0:static_cast<double>(std::count_if(report.consensus.begin(),report.consensus.end(),[](const auto& value){return value.campaigns>=2;}))/report.consensus.size();report.diagnosis="deep deterministic campaigns progressed beyond shallow observation, but no lead met the external-check gate without stronger prospective prediction or mathematical correction evidence";report.scientific_answer="No result is currently strong enough to justify external novelty checking; this is a valid negative outcome for v0.9.";return report;}
 
 std::string DeepDiscoveryEngine::export_text(const DeepDiscoveryReport& report) const {std::ostringstream out;out<<"Deep discovery baseline: "<<report.baseline.id<<" digest="<<report.baseline.atlas_digest<<" frozen="<<(report.atlas_frozen?"yes":"no")<<" AI="<<(report.ai_enabled?"enabled":"disabled")<<"\nCampaigns: "<<report.campaigns.size()<<" consensus="<<report.consensus.size()<<" recurrence="<<report.cross_campaign_recurrence<<"\nQuality: external_check="<<report.external_check_candidates<<" serious="<<report.serious_candidates<<" falsified="<<report.falsified_leads<<" under_specified="<<report.under_specified_leads<<" prediction_success="<<report.prediction_success_rate<<" out_of_sample="<<report.out_of_sample_recovery_rate<<" correction="<<report.correction_success_rate<<" duplicate_rate="<<report.duplicate_rate<<" stagnation_rate="<<report.stagnation_rate<<"\n";for(const auto& campaign:report.campaigns){out<<"Campaign "<<campaign.id<<" strategy="<<to_string(campaign.strategy)<<" actions="<<campaign.actions_executed<<" cycles="<<campaign.cycles<<" experiments="<<campaign.experiments<<" refinements="<<campaign.refinements<<" runtime_ms="<<campaign.cpu_runtime_ms<<" stop="<<campaign.stopping_reason<<"\n  statuses: structural="<<campaign.structural_leads<<" supported="<<campaign.supported_leads<<" deep="<<campaign.deep_research_leads<<" external="<<campaign.external_check_candidates<<" serious="<<campaign.serious_candidates<<" falsified="<<campaign.falsified_leads<<" known="<<campaign.known_equivalent_leads<<" under_specified="<<campaign.under_specified_leads<<"\n  prospective="<<campaign.prospective_predictions<<" success="<<campaign.prediction_successes<<" out_of_sample="<<campaign.out_of_sample_recoveries<<" evidence_channels="<<campaign.average_evidence_channels<<" duplicates="<<campaign.duplicate_rate<<" stagnation="<<campaign.stagnation_rate<<"\n";}out<<"Consensus leads:\n";for(const auto& item:report.consensus)out<<"- "<<item.formal_definition<<" | campaigns="<<item.campaigns<<" | status="<<item.consensus_status<<" | independent_lineages="<<item.independent_lineages<<"\n";out<<"Diagnosis: "<<report.diagnosis<<"\nScientific answer: "<<report.scientific_answer<<"\nTop dossiers: "<<report.top_dossiers.size()<<"\n";return out.str();}
-std::string DeepDiscoveryEngine::export_json(const DeepDiscoveryReport& report) const {std::ostringstream out;out<<"{\"baseline\":\""<<report.baseline.id<<"\",\"campaigns\":"<<report.campaigns.size()<<",\"consensus\":"<<report.consensus.size()<<",\"external_check_candidates\":"<<report.external_check_candidates<<",\"serious_candidates\":"<<report.serious_candidates<<",\"falsified\":"<<report.falsified_leads<<",\"under_specified\":"<<report.under_specified_leads<<",\"prediction_success_rate\":"<<report.prediction_success_rate<<",\"out_of_sample_recovery_rate\":"<<report.out_of_sample_recovery_rate<<",\"cross_campaign_recurrence\":"<<report.cross_campaign_recurrence<<",\"duplicate_rate\":"<<report.duplicate_rate<<",\"stagnation_rate\":"<<report.stagnation_rate<<",\"ai_enabled\":false}";return out.str();}
+std::string DeepDiscoveryEngine::export_json(const DeepDiscoveryReport& report) const {std::ostringstream out;out<<"{\"baseline\":\""<<utility::json_escape(report.baseline.id)<<"\",\"campaigns\":"<<report.campaigns.size()<<",\"consensus\":"<<report.consensus.size()<<",\"external_check_candidates\":"<<report.external_check_candidates<<",\"serious_candidates\":"<<report.serious_candidates<<",\"falsified\":"<<report.falsified_leads<<",\"under_specified\":"<<report.under_specified_leads<<",\"prediction_success_rate\":"<<report.prediction_success_rate<<",\"out_of_sample_recovery_rate\":"<<report.out_of_sample_recovery_rate<<",\"cross_campaign_recurrence\":"<<report.cross_campaign_recurrence<<",\"duplicate_rate\":"<<report.duplicate_rate<<",\"stagnation_rate\":"<<report.stagnation_rate<<",\"ai_enabled\":false}";return out.str();}
 }

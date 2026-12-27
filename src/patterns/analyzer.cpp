@@ -1,4 +1,5 @@
 #include "opforge/patterns/analyzer.hpp"
+#include "opforge/utility/json.hpp"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -80,5 +81,5 @@ PatternReport PatternAnalyzer::analyze(const Atlas& a, const PatternBudget& budg
 }
 
 std::string PatternAnalyzer::export_text(const PatternReport& r) const { std::ostringstream o; o<<"Graph candidates: "<<r.graph_candidates<<" retained="<<r.graph.size()<<"\nPattern candidates: "<<r.pattern_candidates<<" retained="<<r.patterns.size()<<"\nPruned: "<<(r.truncated?"yes":"no")<<"\n"; for(const auto& note:r.pruning_notes)o<<"Pruning: "<<note<<"\n"; for(const auto& p:r.patterns){o<<p.id<<" ["<<to_string(p.type)<<"] confidence="<<p.confidence<<"\n"; for(const auto& t:p.trace)o<<"  "<<t.step<<": "<<t.detail<<"\n";} return o.str(); }
-std::string PatternAnalyzer::export_json(const PatternReport& r) const { std::ostringstream o; o<<"{\"graph_candidates\":"<<r.graph_candidates<<",\"graph_retained\":"<<r.graph.size()<<",\"pattern_candidates\":"<<r.pattern_candidates<<",\"pattern_retained\":"<<r.patterns.size()<<",\"truncated\":"<<(r.truncated?"true":"false")<<",\"patterns\":["; for(size_t i=0;i<r.patterns.size();++i){if(i)o<<',';const auto& p=r.patterns[i];o<<"{\"id\":\""<<p.id<<"\",\"type\":\""<<to_string(p.type)<<"\",\"confidence\":"<<p.confidence<<",\"known\":"<<(p.known?"true":"false")<<",\"operators\":[";for(size_t j=0;j<p.operators.size();++j){if(j)o<<',';o<<"\""<<p.operators[j]<<"\"";}o<<"]}";}o<<"]}"; return o.str(); }
+std::string PatternAnalyzer::export_json(const PatternReport& r) const { std::ostringstream o; o<<"{\"graph_candidates\":"<<r.graph_candidates<<",\"graph_retained\":"<<r.graph.size()<<",\"pattern_candidates\":"<<r.pattern_candidates<<",\"pattern_retained\":"<<r.patterns.size()<<",\"truncated\":"<<(r.truncated?"true":"false")<<",\"patterns\":["; for(size_t i=0;i<r.patterns.size();++i){if(i)o<<',';const auto& p=r.patterns[i];o<<"{\"id\":\""<<utility::json_escape(p.id)<<"\",\"type\":\""<<utility::json_escape(to_string(p.type))<<"\",\"confidence\":"<<p.confidence<<",\"known\":"<<(p.known?"true":"false")<<",\"operators\":[";for(size_t j=0;j<p.operators.size();++j){if(j)o<<',';o<<"\""<<utility::json_escape(p.operators[j])<<"\"";}o<<"]}";}o<<"]}"; return o.str(); }
 }

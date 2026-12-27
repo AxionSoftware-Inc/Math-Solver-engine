@@ -1,4 +1,5 @@
 #include "opforge/axiomatic/engine.hpp"
+#include "opforge/utility/json.hpp"
 
 #include "opforge/discovery/composition.hpp"
 #include "opforge/patterns/analyzer.hpp"
@@ -362,7 +363,9 @@ PredictiveBenchmarkReport AxiomaticEngine::run_predictive_benchmarks(const atlas
       prediction.out_of_sample = match && prediction.leakage_free; benchmark.prediction_success |= prediction.out_of_sample; benchmark.out_of_sample_verified |= prediction.out_of_sample;
     }
     if (benchmark.prediction_success) { ++report.successful_predictions; ++report.out_of_sample_recoveries; } else { ++report.failed_predictions; benchmark.miss_reason = benchmark.structure_recognized ? "derivation unavailable or wrong prediction" : "structure not recognized"; }
-    if (benchmark.structure_recognized) ++report.structures_recognized; report.predictions += static_cast<int>(benchmark.predictions.size()); report.benchmarks.push_back(std::move(benchmark));
+    if (benchmark.structure_recognized) ++report.structures_recognized;
+    report.predictions += static_cast<int>(benchmark.predictions.size());
+    report.benchmarks.push_back(std::move(benchmark));
   }
   return report;
 }
@@ -407,7 +410,7 @@ std::string AxiomaticEngine::export_text(const AxiomaticReport& report) const {
 }
 
 std::string AxiomaticEngine::export_json(const AxiomaticReport& report) const {
-  std::ostringstream out; out << "{\"baseline\":\"" << report.baseline << "\",\"recognized_structures\":" << report.recognition.recognized.size() << ",\"partial_structures\":" << report.recognition.partial.size() << ",\"false_structures_rejected\":" << report.recognition.false_structures_rejected << ",\"predictions\":" << report.benchmarks.predictions << ",\"successful_predictions\":" << report.benchmarks.successful_predictions << ",\"out_of_sample_recoveries\":" << report.benchmarks.out_of_sample_recoveries << ",\"axiomatic_precision\":" << report.ablation.axiomatic_precision << ",\"ai_enabled\":false}"; return out.str();
+  std::ostringstream out; out << "{\"baseline\":\"" << utility::json_escape(report.baseline) << "\",\"recognized_structures\":" << report.recognition.recognized.size() << ",\"partial_structures\":" << report.recognition.partial.size() << ",\"false_structures_rejected\":" << report.recognition.false_structures_rejected << ",\"predictions\":" << report.benchmarks.predictions << ",\"successful_predictions\":" << report.benchmarks.successful_predictions << ",\"out_of_sample_recoveries\":" << report.benchmarks.out_of_sample_recoveries << ",\"axiomatic_precision\":" << report.ablation.axiomatic_precision << ",\"ai_enabled\":false}"; return out.str();
 }
 
 }  // namespace opforge::axiomatic

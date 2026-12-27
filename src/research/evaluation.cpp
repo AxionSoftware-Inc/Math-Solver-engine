@@ -1,6 +1,7 @@
 #include "opforge/research/evaluation.hpp"
 #include "opforge/discovery/composition.hpp"
 #include "opforge/numerics/executor.hpp"
+#include "opforge/utility/json.hpp"
 #include <algorithm>
 #include <chrono>
 #include <future>
@@ -26,9 +27,12 @@ double EvaluationScores::weighted_total() const { return structural_fit+mathemat
 std::vector<TestCase> canonical_test_cases(unsigned seed, int limit) {
   std::vector<TestCase> result; if (limit<=0) return result;
   result.push_back({"zero",{0},false}); if ((int)result.size()<limit) result.push_back({"constant",{1},false});
-  if ((int)result.size()<limit) result.push_back({"basis",{1,0,0},false}); if ((int)result.size()<limit) result.push_back({"polynomial",{1,2,4},false});
-  if ((int)result.size()<limit) result.push_back({"trigonometric",{0,.5,1},false}); std::mt19937 gen(seed); std::uniform_real_distribution<double> d(-1,1);
-  for (int i=(int)result.size();i<limit;++i) result.push_back({"seeded-"+std::to_string(i),{d(gen),d(gen),d(gen)},false}); return result;
+  if ((int)result.size()<limit) result.push_back({"basis",{1,0,0},false});
+  if ((int)result.size()<limit) result.push_back({"polynomial",{1,2,4},false});
+  if ((int)result.size()<limit) result.push_back({"trigonometric",{0,.5,1},false});
+  std::mt19937 gen(seed); std::uniform_real_distribution<double> d(-1,1);
+  for (int i=(int)result.size();i<limit;++i) result.push_back({"seeded-"+std::to_string(i),{d(gen),d(gen),d(gen)},false});
+  return result;
 }
 
 CounterexampleResult CounterexampleSearchEngine::search(const Property& p, const OperatorCandidate& c, const ResourceBudget& b, unsigned seed) const {
@@ -80,10 +84,12 @@ EvaluationReport CandidateEvaluationEngine::evaluate(const Atlas& a, const Opera
   int used=2; for(const auto& property:props){ if(used++>=budget.max_experiments){auto e=make_experiment("E-budget-"+c.id,c.id,property.id,ExperimentType::PropertyTest,ExperimentStatus::BudgetExhausted);report.experiments.push_back(e);continue;} auto cases=canonical_test_cases(0,budget.max_test_cases);double max_error=0;for(const auto& tc:cases)if(property.error_function)max_error=std::max(max_error,property.error_function(tc));auto e=make_experiment("E-property-"+c.id+"-"+property.id,c.id,property.id,ExperimentType::PropertyTest,max_error<=property.tolerance?ExperimentStatus::Pass:ExperimentStatus::Fail);e.assumptions=property.assumptions;e.failure_reason=max_error>property.tolerance?"property failed":"";report.experiments.push_back(e);auto counter=CounterexampleSearchEngine{}.search(property,c,budget,0);report.counterexamples.push_back(counter);if(counter.status==ExperimentStatus::Fail){report.state=CandidateState::CounterexampleRejected;report.failure_reason=counter.reason;report.epistemic_status="counterexample_found";return report;}}
   report.scores.identity_consistency=1;report.scores.evidence_strength=.5;report.scores.numerical_stability=.25;report.scores.computational_cost=.25;report.state=CandidateState::NumericallySupported;report.epistemic_status="numerically_supported";
   if(baseline){auto benchmark=BenchmarkEngine{}.compare(c,baseline,canonical_test_cases(0,std::min(5,budget.max_test_cases)),budget);report.benchmarks.push_back(benchmark);if(benchmark.status==ExperimentStatus::Pass)report.state=CandidateState::BenchmarkPromising;report.scores.benchmark_performance=.25;}
-  if(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()>budget.max_runtime_ms)report.failure_reason="budget exhausted"; return report;
+  if(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()>budget.max_runtime_ms)
+    report.failure_reason="budget exhausted";
+  return report;
 }
 
 std::vector<EvaluationReport> CandidateEvaluationEngine::evaluate_all(const Atlas& a,const std::vector<OperatorCandidate>& candidates,const ResourceBudget& budget,bool parallel) const {std::vector<EvaluationReport> result;if(parallel){std::vector<std::future<EvaluationReport>> jobs;for(const auto& c:candidates)jobs.push_back(std::async(std::launch::async,[this,&a,&c,&budget]{return evaluate(a,c,{},nullptr,budget);}));for(auto& job:jobs)result.push_back(job.get());}else for(const auto& c:candidates)result.push_back(evaluate(a,c,{},nullptr,budget));std::sort(result.begin(),result.end(),[](const auto& x,const auto& y){return x.candidate_id<y.candidate_id;});return result;}
 std::string CandidateEvaluationEngine::export_text(const EvaluationReport& r) const {std::ostringstream o;o<<"Candidate "<<r.candidate_id<<"\nState: "<<to_string(r.state)<<"\nStatus: "<<r.epistemic_status<<"\nScore: "<<r.scores.weighted_total()<<"\n";if(!r.failure_reason.empty())o<<"Failure: "<<r.failure_reason<<"\n";for(const auto& e:r.experiments)o<<to_string(e.type)<<": "<<to_string(e.status)<<"\n";return o.str();}
-std::string CandidateEvaluationEngine::export_json(const EvaluationReport& r) const {std::ostringstream o;o<<"{\"candidate_id\":\""<<r.candidate_id<<"\",\"state\":\""<<to_string(r.state)<<"\",\"epistemic_status\":\""<<r.epistemic_status<<"\",\"score\":"<<r.scores.weighted_total()<<",\"experiments\":"<<r.experiments.size()<<"}";return o.str();}
+std::string CandidateEvaluationEngine::export_json(const EvaluationReport& r) const {std::ostringstream o; o<<"{\"candidate_id\":\""<<utility::json_escape(r.candidate_id)<<"\",\"state\":\""<<utility::json_escape(to_string(r.state))<<"\",\"epistemic_status\":\""<<utility::json_escape(r.epistemic_status)<<"\",\"score\":"<<r.scores.weighted_total()<<",\"experiments\":"<<r.experiments.size()<<"}";return o.str();}
 }

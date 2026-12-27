@@ -1,4 +1,5 @@
 #include "opforge/benchmarks/rediscovery.hpp"
+#include "opforge/utility/json.hpp"
 #include "opforge/atlas/seed.hpp"
 #include "opforge/research/campaign.hpp"
 #include "opforge/synthesis/candidate.hpp"
@@ -810,7 +811,7 @@ std::string ScalingRegression::export_json(const ScalingReport& report) const {
   for (size_t i = 0; i < report.runs.size(); ++i) {
     if (i) out << ',';
     const auto& run = report.runs[i];
-    out << "{\"id\":\"" << run.id << "\",\"operators\":" << run.operators
+    out << "{\"id\":\"" << utility::json_escape(run.id) << "\",\"operators\":" << run.operators
         << ",\"spaces\":" << run.spaces
         << ",\"compatible_edges\":" << run.compatible_edges
         << ",\"raw_candidates\":" << run.raw_candidate_count

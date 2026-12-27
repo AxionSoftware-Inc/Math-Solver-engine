@@ -55,6 +55,72 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+On Windows with MinGW, select the generator explicitly:
+
+```powershell
+cmake -S . -B build-mingw -G "MinGW Makefiles"
+cmake --build build-mingw --parallel 4
+ctest --test-dir build-mingw --output-on-failure
+```
+
+## PDE operator consistency audit
+
+The focused production workflow is the PDE operator consistency profile. It checks
+the continuous/discrete gradient, divergence, curl, and Laplacian pairings; verifies
+operator signatures against their mathematical spaces; checks discretization bridge
+relations; and runs the available analytic-reference/refinement backend.
+
+```powershell
+build-mingw\opforge.exe audit --atlas atlas --strict --report reports\operator-audit.json
+```
+
+The same check is available as a build/CI target:
+
+```powershell
+cmake --build build-mingw --target opforge_pde_audit
+ctest --test-dir build-mingw -R opforge_pde_operator_audit --output-on-failure
+```
+
+The command returns exit code `0` only when the selected profile has no errors. Use
+`--max-resolution 32` to increase the numerical refinement limit, `--no-numerics`
+for metadata-only checks, or `--operators op.gradient,op.laplacian` for a smaller
+explicit scope. A missing operator in an explicit scope is always an error; the full
+profile can be enforced with `--strict`. Use `--fail-on-warning` in CI when boundary
+or other review warnings must also fail the quality gate.
+
+External numerical evidence can be supplied by a solver adapter. The file may contain
+one case or a top-level `cases` array. Each case must use the analytic reference field
+for its operator and include flattened cell-major values:
+
+```json
+{
+  "operator_id": "discrete.gradient",
+  "source": "fenicsx-gradient",
+  "boundary_policy": "one_sided",
+  "ordering": "z-major-y-x-components",
+  "grid": {"dimension": 3, "nx": 16, "ny": 16, "nz": 16, "step": 0.0666666667},
+  "input": {"kind": "scalar", "components": 1, "values": []},
+  "output": {"kind": "vector", "components": 3, "values": []}
+}
+```
+
+Run it with `--evidence solver-output.json`. OpForge checks the input field, analytic
+reference error, and discrepancy against its built-in stencil; the resulting evidence
+status is included in the text and JSON reports. `boundary_policy` defaults to
+`one_sided` and also accepts `periodic`, `dirichlet`, or `neumann`. Values must be
+finite and use the documented `z-major-y-x-components` flattening; `cell-major` is
+accepted as a compatibility alias. Output kind and component count are checked
+against the operator contract before any error norm is trusted.
+
+To bootstrap a case without manually serializing the analytic input, generate a
+solver-ready template. The output field is deliberately filled with zero placeholders;
+the external solver must replace only those values before running the audit:
+
+```powershell
+build-mingw\opforge.exe audit --atlas atlas --operators discrete.gradient `
+  --max-resolution 16 --emit-evidence-template reports\gradient-evidence.json
+```
+
 Current semantic slice includes a typed vector-calculus seed atlas, versioned JSON export/import, mathematical spaces, typed signatures with input/output regularity, expression AST primitives, structured composition failures, identity/evidence data types, Graphviz export, and human-readable/JSON rediscovery traces. Verification status is recomputed from evidence when records enter the Atlas; callers cannot promote a record merely by setting a status field.
 
 ## Atlas Semantic Densification v0.25

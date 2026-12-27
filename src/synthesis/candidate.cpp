@@ -1,4 +1,5 @@
 #include "opforge/synthesis/candidate.hpp"
+#include "opforge/utility/json.hpp"
 #include "opforge/discovery/composition.hpp"
 #include <algorithm>
 #include <iomanip>
@@ -161,5 +162,5 @@ CandidateReport CandidateSynthesizer::synthesize(const Atlas& a,const patterns::
 }
 bool CandidateSynthesizer::promote(Atlas& a,const OperatorCandidate& c) const { if(c.verification!=VerificationStatus::SymbolicallyVerified&&c.verification!=VerificationStatus::FormallyVerified)return false; OperatorRecord r; r.id=c.id; r.name="Candidate "+c.id; r.symbol="?"; r.signature=c.signature; r.definition=c.expression; r.evidence.push_back({c.id+".promotion","symbolic_checked","candidate_verification","0.1","2026-08-15",c.canonical_form,"accepted","",-1}); return a.add(std::move(r)); }
 std::string CandidateSynthesizer::export_text(const CandidateReport& r) const { std::ostringstream o; for(const auto& c:r.accepted)o<<c.id<<" accepted score="<<c.score.total()<<" rule="<<c.construction_rule<<" source="<<(c.lineage.source_patterns.empty()?"":c.lineage.source_patterns.front())<<"\n"; for(const auto& c:r.rejected)o<<c.id<<" rejected: "<<c.rejection_reason<<"\n"; return o.str(); }
-std::string CandidateSynthesizer::export_json(const CandidateReport& r) const { std::ostringstream o;o<<"{\"accepted\":[";for(size_t i=0;i<r.accepted.size();++i){if(i)o<<',';o<<"{\"id\":\""<<r.accepted[i].id<<"\",\"canonical\":\""<<r.accepted[i].canonical_form<<"\",\"score\":"<<r.accepted[i].score.total()<<"}";}o<<"],\"rejected\":[";for(size_t i=0;i<r.rejected.size();++i){if(i)o<<',';o<<"{\"id\":\""<<r.rejected[i].id<<"\",\"reason\":\""<<r.rejected[i].rejection_reason<<"\"}";}o<<"]}";return o.str(); }
+std::string CandidateSynthesizer::export_json(const CandidateReport& r) const { std::ostringstream o;o<<"{\"accepted\":[";for(size_t i=0;i<r.accepted.size();++i){if(i)o<<',';o<<"{\"id\":\""<<utility::json_escape(r.accepted[i].id)<<"\",\"canonical\":\""<<utility::json_escape(r.accepted[i].canonical_form)<<"\",\"score\":"<<r.accepted[i].score.total()<<"}";}o<<"],\"rejected\":[";for(size_t i=0;i<r.rejected.size();++i){if(i)o<<',';o<<"{\"id\":\""<<utility::json_escape(r.rejected[i].id)<<"\",\"reason\":\""<<utility::json_escape(r.rejected[i].rejection_reason)<<"\"}";}o<<"]}";return o.str(); }
 }

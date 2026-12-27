@@ -1,5 +1,7 @@
 #include "opforge/analogy/engine.hpp"
 
+#include "opforge/utility/json.hpp"
+
 #include "opforge/atlas/seed.hpp"
 #include "opforge/atlas/loader.hpp"
 #include "opforge/semantic/closure.hpp"
@@ -240,7 +242,7 @@ std::string StructuralAnalogyEngine::export_text(const AnalogyReport& report) co
 }
 
 std::string StructuralAnalogyEngine::export_json(const AnalogyReport& report) const {
-  std::ostringstream out; out << "{\"baseline\":\"" << report.baseline
+  std::ostringstream out; out << "{\"baseline\":\"" << utility::json_escape(report.baseline)
     << "\",\"candidates\":" << report.candidates.size()
     << ",\"validated_analogies\":" << report.validated_analogies.size()
     << ",\"partial_analogies\":" << report.partial_analogies.size()

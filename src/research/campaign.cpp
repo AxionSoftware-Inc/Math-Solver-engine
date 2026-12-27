@@ -1,14 +1,18 @@
 #include "opforge/research/campaign.hpp"
 
+#include "opforge/utility/json.hpp"
+
 #include "opforge/atlas/loader.hpp"
 #include "opforge/patterns/analyzer.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 
 namespace opforge::research {
 
@@ -99,15 +103,32 @@ static bool write_memory(std::ofstream& out, const ResearchMemory& memory) {
   return true;
 }
 
+static bool prepare_output_path(const std::string& path) {
+  try {
+    const auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent);
+    return true;
+  } catch (const std::filesystem::filesystem_error&) {
+    return false;
+  }
+}
+
 bool ResearchMemory::save(const std::string& path) const {
+  if (!prepare_output_path(path)) return false;
   std::ofstream out(path);
-  return out && write_memory(out, *this);
+  if (!out || !write_memory(out, *this)) return false;
+  out.flush();
+  return out.good();
 }
 
 ResearchMemory ResearchMemory::load(const std::string& path) {
   ResearchMemory memory;
   std::ifstream in(path);
+  if (!in) throw std::runtime_error("cannot read research memory: " + path);
   std::string line;
+  if (!std::getline(in, line) ||
+      (line != "OPFORGE_MEMORY_V0.1" && line != "OPFORGE_MEMORY_V0.2" && line != "OPFORGE_MEMORY_V0.3"))
+    throw std::runtime_error("invalid research memory header: " + path);
   while (std::getline(in, line)) {
     const auto split = line.find('|');
     if (split == std::string::npos) continue;
@@ -122,6 +143,7 @@ ResearchMemory ResearchMemory::load(const std::string& path) {
 
 bool ResearchOrchestrator::save_checkpoint(const std::string& path, const CampaignState& state,
                                            const ResearchMemory& memory) const {
+  if (!prepare_output_path(path)) return false;
   std::ofstream out(path);
   if (!out) return false;
   out << "OPFORGE_CHECKPOINT_V0.3\n"
@@ -137,14 +159,19 @@ bool ResearchOrchestrator::save_checkpoint(const std::string& path, const Campai
       << "max_composition_checks|" << state.pattern_budget.max_composition_checks << "\n"
       << "max_graph_edges|" << state.pattern_budget.max_graph_edges << "\n"
       << "max_patterns|" << state.pattern_budget.max_patterns << "\n";
-  return write_memory(out, memory);
+  if (!write_memory(out, memory)) return false;
+  out.flush();
+  return out.good();
 }
 
 std::pair<CampaignState, ResearchMemory> ResearchOrchestrator::load_checkpoint(const std::string& path) const {
   CampaignState state;
   ResearchMemory memory;
   std::ifstream in(path);
+  if (!in) throw std::runtime_error("cannot read campaign checkpoint: " + path);
   std::string line;
+  if (!std::getline(in, line) || line != "OPFORGE_CHECKPOINT_V0.3")
+    throw std::runtime_error("invalid campaign checkpoint header: " + path);
   bool memory_section = false;
   while (std::getline(in, line)) {
     if (line == "OPFORGE_MEMORY_V0.1" || line == "OPFORGE_MEMORY_V0.2" || line == "OPFORGE_MEMORY_V0.3") {
@@ -194,6 +221,7 @@ std::pair<CampaignState, ResearchMemory> ResearchOrchestrator::load_checkpoint(c
       else state.mode = CampaignMode::StructuralExploration;
     }
   }
+  if (state.id.empty()) throw std::runtime_error("campaign checkpoint has no campaign id: " + path);
   return {state, std::move(memory)};
 }
 
@@ -733,7 +761,8 @@ CampaignReport ResearchOrchestrator::run(const atlas::Atlas& atlas, const Campai
     }
 
     ++report.state.cycle;
-    if (!checkpoint.empty()) save_checkpoint(checkpoint, report.state, report.memory);
+    if (!checkpoint.empty() && !save_checkpoint(checkpoint, report.state, report.memory))
+      throw std::runtime_error("failed to save campaign checkpoint: " + checkpoint);
     if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >
         config.budget.max_runtime_ms) {
       report.state.stopped = true;
@@ -956,11 +985,11 @@ std::string ResearchOrchestrator::report_text(const CampaignReport& report) cons
 
 std::string ResearchOrchestrator::report_json(const CampaignReport& report) const {
   std::ostringstream out;
-  out << "{\"campaign_id\":\"" << report.state.id
-      << "\",\"atlas_snapshot\":\"" << report.atlas_snapshot
+  out << "{\"campaign_id\":\"" << utility::json_escape(report.state.id)
+      << "\",\"atlas_snapshot\":\"" << utility::json_escape(report.atlas_snapshot)
       << "\",\"mode\":\"" << to_string(report.state.mode)
       << "\",\"ai_enabled\":" << (report.ai_enabled ? "true" : "false")
-      << ",\"target\":\"" << report.target
+      << ",\"target\":\"" << utility::json_escape(report.target)
       << "\",\"atlas_frozen\":" << (report.atlas_frozen ? "true" : "false")
       << ",\"cycles\":" << report.state.cycle
       << ",\"actions\":" << report.state.actions_executed
@@ -1022,7 +1051,7 @@ std::string ResearchOrchestrator::report_json(const CampaignReport& report) cons
       << ",\"scientific_leakage\":" << report.scientific.metrics.leakage
       << ",\"scientific_f1\":" << report.scientific.metrics.f1
       << ",\"unresolved_questions\":" << report.unresolved.size()
-      << ",\"epistemic_status\":\"" << report.epistemic_status << "\"}";
+      << ",\"epistemic_status\":\"" << utility::json_escape(report.epistemic_status) << "\"}";
   return out.str();
 }
 

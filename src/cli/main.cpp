@@ -14,12 +14,15 @@
 #include "opforge/generation/layer21.hpp"
 #include "opforge/semantic/layer23.hpp"
 #include "opforge/search/layer24.hpp"
+#include "opforge/numerics/operator_audit.hpp"
 
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
+#include <exception>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -35,11 +38,34 @@ bool flag(int argc, char** argv, const std::string& name) {
   return false;
 }
 
+bool prepare_output_path(const std::string& path) {
+  try {
+    const auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent);
+    return true;
+  } catch (const std::filesystem::filesystem_error&) {
+    return false;
+  }
+}
+
+std::vector<std::string> split_csv(const std::string& value) {
+  std::vector<std::string> result;
+  std::size_t start = 0;
+  while (start <= value.size()) {
+    const auto end = value.find(',', start);
+    const auto token = value.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    if (!token.empty()) result.push_back(token);
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return result;
+}
+
 }  // namespace
 
-int main(int argc, char** argv) {
+int run_main(int argc, char** argv) {
   if (argc < 2) {
-    std::cerr << "usage: opforge atlas validate|audit|stats|graph|closure|density|benchmark_v2|ablation_abc [path] | discover|resume [options] | benchmark blind_rediscovery|scaling|open_search|quotient_search|goal_search|proof_plan|verification|utility_gate|synthesis_utility|constraint_synthesis|rich_semantics|search_scalability [path] | report <path>\n"
+    std::cerr << "usage: opforge atlas validate|audit|stats|graph|closure|density|benchmark_v2|ablation_abc [path] | audit [--atlas path] [--operators ids] [--max-resolution n] [--seed n] [--no-numerics] [--strict] [--fail-on-warning] [--evidence path] [--emit-evidence-template path] [--report path] | discover|resume [options] | benchmark blind_rediscovery|scaling|open_search|quotient_search|goal_search|proof_plan|verification|utility_gate|synthesis_utility|constraint_synthesis|rich_semantics|search_scalability [path] | report <path>\n"
               << "options: --verify-numerics enables proof-stage numerics; --numeric-diagnostics runs geometry diagnostics; "
               << "--max-composition-checks/--max-graph-edges/--max-patterns bound search\n";
     return 2;
@@ -149,6 +175,49 @@ int main(int argc, char** argv) {
     }
   }
 
+  if (command == "audit") {
+    const auto atlas_path = option(argc, argv, "--atlas");
+    if (!atlas_path.empty()) atlas = opforge::atlas::AtlasLoader::load(atlas_path);
+    opforge::numerics::OperatorAuditConfig config;
+    const auto requested = option(argc, argv, "--operators");
+    if (!requested.empty()) config.operator_ids = split_csv(requested);
+    config.evidence_path = option(argc, argv, "--evidence");
+    if (!option(argc, argv, "--max-resolution").empty())
+      config.max_resolution = std::stoi(option(argc, argv, "--max-resolution"));
+    if (!option(argc, argv, "--seed").empty())
+      config.seed = static_cast<unsigned>(std::stoul(option(argc, argv, "--seed")));
+    config.run_numerics = !flag(argc, argv, "--no-numerics");
+    config.strict_profile = flag(argc, argv, "--strict");
+    config.fail_on_warning = flag(argc, argv, "--fail-on-warning");
+    const auto evidence_template_path = option(argc, argv, "--emit-evidence-template");
+    if (!evidence_template_path.empty()) {
+      try {
+        if (!prepare_output_path(evidence_template_path)) return 1;
+        std::ofstream out(evidence_template_path);
+        if (!out) return 1;
+        out << opforge::numerics::export_external_evidence_template(config) << "\n";
+        out.flush();
+        if (!out) return 1;
+        std::cout << "External evidence template: " << evidence_template_path << "\n";
+      } catch (const std::exception& error) {
+        std::cerr << "cannot export external evidence template: " << error.what() << "\n";
+        return 1;
+      }
+    }
+    const auto report = opforge::numerics::OperatorConsistencyAuditor{}.audit(atlas, config);
+    std::cout << report.export_text();
+    const auto report_path = option(argc, argv, "--report");
+    if (!report_path.empty()) {
+      if (!prepare_output_path(report_path)) return 1;
+      std::ofstream out(report_path);
+      if (!out) return 1;
+      out << report.export_json() << "\n";
+      out.flush();
+      if (!out) return 1;
+    }
+    return report.passed() ? 0 : 1;
+  }
+
   if (command == "discover" || command == "resume") {
     const auto atlas_path = option(argc, argv, "--atlas");
     if (!atlas_path.empty()) atlas = opforge::atlas::AtlasLoader::load(atlas_path);
@@ -162,7 +231,7 @@ int main(int argc, char** argv) {
       const auto analogy_report = opforge::analogy::StructuralAnalogyEngine{}.run(atlas, analogy_config);
       const auto text = opforge::analogy::StructuralAnalogyEngine{}.export_text(analogy_report);
       std::cout << text;
-      if (!report_path.empty()) { std::ofstream out(report_path); if (!out) return 1; out << text << "\nJSON:\n" << opforge::analogy::StructuralAnalogyEngine{}.export_json(analogy_report) << "\n"; }
+      if (!report_path.empty()) { if (!prepare_output_path(report_path)) return 1; std::ofstream out(report_path); if (!out) return 1; out << text << "\nJSON:\n" << opforge::analogy::StructuralAnalogyEngine{}.export_json(analogy_report) << "\n"; out.flush(); if (!out) return 1; }
       return 0;
     }
     if (mode == "blind_rediscovery") config.mode = opforge::research::CampaignMode::BlindRediscovery;
@@ -208,9 +277,12 @@ int main(int argc, char** argv) {
     const auto text = opforge::research::ResearchOrchestrator{}.report_text(report);
     std::cout << text;
     if (!report_path.empty()) {
+      if (!prepare_output_path(report_path)) return 1;
       std::ofstream out(report_path);
       if (!out) return 1;
       out << text << "\nJSON:\n" << opforge::research::ResearchOrchestrator{}.report_json(report) << "\n";
+      out.flush();
+      if (!out) return 1;
     }
     return 0;
   }
@@ -336,4 +408,13 @@ int main(int argc, char** argv) {
 
   std::cerr << "unknown command\n";
   return 2;
+}
+
+int main(int argc, char** argv) {
+  try {
+    return run_main(argc, argv);
+  } catch (const std::exception& error) {
+    std::cerr << "error: " << error.what() << "\n";
+    return 1;
+  }
 }

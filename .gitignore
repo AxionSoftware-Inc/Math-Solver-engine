@@ -1,5 +1,6 @@
 # Generated build trees and platform-specific CMake caches
 /build/
+/build-mingw/
 /build-asan/
 /cmake-build-*/
 
@@ -7,6 +8,7 @@
 .DS_Store
 .idea/
 .vscode/
+__pycache__/
 
 # Local campaign artifacts
 *.checkpoint

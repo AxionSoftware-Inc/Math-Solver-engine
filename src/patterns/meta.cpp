@@ -1,4 +1,5 @@
 #include "opforge/patterns/meta.hpp"
+#include "opforge/utility/json.hpp"
 
 #include <algorithm>
 #include <map>
@@ -146,7 +147,7 @@ std::string MetaPatternAnalyzer::export_json(const MetaPatternReport& report) co
   for (size_t i = 0; i < report.meta_patterns.size(); ++i) {
     if (i) out << ',';
     const auto& meta = report.meta_patterns[i];
-    out << "{\"id\":\"" << meta.id << "\",\"law\":\"" << meta.law
+    out << "{\"id\":\"" << utility::json_escape(meta.id) << "\",\"law\":\"" << utility::json_escape(meta.law)
         << "\",\"score\":" << meta.family_score << ",\"independent_realizations\":"
         << meta.independent_realizations << "}";
   }

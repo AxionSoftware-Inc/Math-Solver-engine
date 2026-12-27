@@ -7,7 +7,148 @@ static int index(const Grid& g,int x,int y,int z,int c,int comps){x=std::clamp(x
 NumericObject scalar_grid(const Grid& g,const std::function<double(double,double,double)>& f){NumericObject o;o.kind=NumericObject::Kind::Scalar;o.grid=g;o.components=1;o.values.resize(g.nx*g.ny*g.nz);for(int z=0;z<g.nz;++z)for(int y=0;y<g.ny;++y)for(int x=0;x<g.nx;++x)o.values[index(g,x,y,z,0,1)]=f(x*g.step,y*g.step,z*g.step);return o;}
 static double derivative(const NumericObject& o,int x,int y,int z,int c,int axis){const auto&g=o.grid;int xm=x,xp=x,ym=y,yp=y,zm=z,zp=z;double denominator=2*g.step;if(axis==0){if(x==0){xp=1;denominator=g.step;}else if(x==g.nx-1){xm=g.nx-2;denominator=g.step;}else{--xm;++xp;}}if(axis==1){if(y==0){yp=1;denominator=g.step;}else if(y==g.ny-1){ym=g.ny-2;denominator=g.step;}else{--ym;++yp;}}if(axis==2){if(z==0){zp=1;denominator=g.step;}else if(z==g.nz-1){zm=z-1;denominator=g.step;}else{--zm;++zp;}}double a=o.values[index(g,xp,yp,zp,c,o.components)],b=o.values[index(g,xm,ym,zm,c,o.components)];return (a-b)/denominator;}
 static NumericObject output(NumericObject::Kind k,const Grid&g,int comps){NumericObject o;o.kind=k;o.grid=g;o.components=comps;o.values.assign(g.nx*g.ny*g.nz*comps,0);return o;}
+std::string canonical_operator_id(const std::string& id) {
+  if (id == "discrete.gradient") return "op.gradient";
+  if (id == "discrete.divergence") return "op.divergence";
+  if (id == "discrete.curl") return "op.curl.3d";
+  if (id == "discrete.laplacian") return "op.laplacian";
+  if (id == "discrete.jacobian") return "op.jacobian";
+  if (id == "discrete.hessian") return "op.hessian";
+  return id;
+}
+static double masked_l2_error(const NumericObject& actual, const NumericObject& expected, bool interior) {
+  if (actual.values.size() != expected.values.size()) return INFINITY;
+  const auto& g = actual.grid;
+  double sum = 0.0;
+  std::size_t count = 0;
+  for (int z = 0; z < g.nz; ++z) for (int y = 0; y < g.ny; ++y) for (int x = 0; x < g.nx; ++x) {
+    const bool is_interior = x > 0 && y > 0 && z > 0 && x + 1 < g.nx && y + 1 < g.ny && z + 1 < g.nz;
+    if (is_interior != interior) continue;
+    const auto base = ((z * g.ny + y) * g.nx + x) * actual.components;
+    for (int c = 0; c < actual.components; ++c) {
+      const double difference = actual.values[base + c] - expected.values[base + c];
+      sum += difference * difference;
+      ++count;
+    }
+  }
+  return std::sqrt(sum / std::max<std::size_t>(1, count));
+}
+static int wrap_index(int value, int size) {
+  if (size <= 0) return 0;
+  value %= size;
+  return value < 0 ? value + size : value;
+}
+static double discrete_derivative(const NumericObject& input, int x, int y, int z,
+                                  int component, int axis, BoundaryPolicy policy) {
+  const auto& g = input.grid;
+  auto sample = [&](int sx, int sy, int sz) {
+    return input.values[index(g, sx, sy, sz, component, input.components)];
+  };
+  const int coordinate = axis == 0 ? x : axis == 1 ? y : z;
+  const int size = axis == 0 ? g.nx : axis == 1 ? g.ny : g.nz;
+  const bool at_start = coordinate == 0;
+  const bool at_end = coordinate == size - 1;
+  if (policy == BoundaryPolicy::Neumann && (at_start || at_end)) return 0.0;
+  if (policy == BoundaryPolicy::Periodic) {
+    int minus = coordinate - 1;
+    int plus = coordinate + 1;
+    if (axis == 0) return (sample(wrap_index(plus, g.nx), y, z) - sample(wrap_index(minus, g.nx), y, z)) / (2.0 * g.step);
+    if (axis == 1) return (sample(x, wrap_index(plus, g.ny), z) - sample(x, wrap_index(minus, g.ny), z)) / (2.0 * g.step);
+    return (sample(x, y, wrap_index(plus, g.nz)) - sample(x, y, wrap_index(minus, g.nz))) / (2.0 * g.step);
+  }
+  if (at_start) {
+    if (axis == 0) return (sample(std::min(1, g.nx - 1), y, z) - sample(x, y, z)) / g.step;
+    if (axis == 1) return (sample(x, std::min(1, g.ny - 1), z) - sample(x, y, z)) / g.step;
+    return (sample(x, y, std::min(1, g.nz - 1)) - sample(x, y, z)) / g.step;
+  }
+  if (at_end) {
+    if (axis == 0) return (sample(x, y, z) - sample(std::max(0, g.nx - 2), y, z)) / g.step;
+    if (axis == 1) return (sample(x, y, z) - sample(x, std::max(0, g.ny - 2), z)) / g.step;
+    return (sample(x, y, z) - sample(x, y, std::max(0, g.nz - 2))) / g.step;
+  }
+  if (axis == 0) return (sample(x + 1, y, z) - sample(x - 1, y, z)) / (2.0 * g.step);
+  if (axis == 1) return (sample(x, y + 1, z) - sample(x, y - 1, z)) / (2.0 * g.step);
+  return (sample(x, y, z + 1) - sample(x, y, z - 1)) / (2.0 * g.step);
+}
+static double discrete_second_derivative(const NumericObject& input, int x, int y, int z,
+                                         int component, int axis, BoundaryPolicy policy) {
+  const auto& g = input.grid;
+  auto sample = [&](int sx, int sy, int sz) {
+    return input.values[index(g, sx, sy, sz, component, input.components)];
+  };
+  const int coordinate = axis == 0 ? x : axis == 1 ? y : z;
+  const int size = axis == 0 ? g.nx : axis == 1 ? g.ny : g.nz;
+  if (policy == BoundaryPolicy::Neumann && (coordinate == 0 || coordinate == size - 1)) return 0.0;
+  auto at = [&](int offset) {
+    if (axis == 0) return sample(policy == BoundaryPolicy::Periodic ? wrap_index(x + offset, g.nx) : x + offset, y, z);
+    if (axis == 1) return sample(x, policy == BoundaryPolicy::Periodic ? wrap_index(y + offset, g.ny) : y + offset, z);
+    return sample(x, y, policy == BoundaryPolicy::Periodic ? wrap_index(z + offset, g.nz) : z + offset);
+  };
+  if (policy == BoundaryPolicy::Periodic || (coordinate > 0 && coordinate + 1 < size))
+    return (at(1) - 2.0 * at(0) + at(-1)) / (g.step * g.step);
+  if (coordinate == 0 && size >= 3) return (at(2) - 2.0 * at(1) + at(0)) / (g.step * g.step);
+  if (coordinate == size - 1 && size >= 3) return (at(0) - 2.0 * at(-1) + at(-2)) / (g.step * g.step);
+  return 0.0;
+}
+ExecutionResult NumericalExecutor::apply_discrete(const std::string& id, const NumericObject& in,
+                                                   BoundaryPolicy policy, unsigned seed) const {
+  auto start = std::chrono::steady_clock::now();
+  ExecutionResult result;
+  result.seed = seed;
+  result.backend = "finite_difference_discrete";
+  result.output.grid = in.grid;
+  const auto fail = [&](const std::string& reason) {
+    result.reason = reason;
+    result.runtime_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    return result;
+  };
+  if (id == "discrete.gradient") {
+    if (in.kind != NumericObject::Kind::Scalar) return fail("discrete gradient expects scalar grid");
+    result.output = output(NumericObject::Kind::Vector, in.grid, in.grid.dimension);
+    for (int z = 0; z < in.grid.nz; ++z) for (int y = 0; y < in.grid.ny; ++y) for (int x = 0; x < in.grid.nx; ++x)
+      for (int c = 0; c < in.grid.dimension; ++c)
+        result.output.values[index(in.grid, x, y, z, c, result.output.components)] =
+            discrete_derivative(in, x, y, z, 0, c, policy);
+  } else if (id == "discrete.divergence") {
+    if (in.kind != NumericObject::Kind::Vector || in.components < in.grid.dimension)
+      return fail("discrete divergence expects vector grid");
+    result.output = output(NumericObject::Kind::Scalar, in.grid, 1);
+    for (int z = 0; z < in.grid.nz; ++z) for (int y = 0; y < in.grid.ny; ++y) for (int x = 0; x < in.grid.nx; ++x) {
+      double value = 0.0;
+      for (int c = 0; c < in.grid.dimension; ++c) value += discrete_derivative(in, x, y, z, c, c, policy);
+      result.output.values[index(in.grid, x, y, z, 0, 1)] = value;
+    }
+  } else if (id == "discrete.curl") {
+    if (in.kind != NumericObject::Kind::Vector || in.components < 3 || in.grid.dimension != 3)
+      return fail("discrete curl expects 3D vector grid");
+    result.output = output(NumericObject::Kind::Vector, in.grid, 3);
+    for (int z = 0; z < in.grid.nz; ++z) for (int y = 0; y < in.grid.ny; ++y) for (int x = 0; x < in.grid.nx; ++x) {
+      result.output.values[index(in.grid, x, y, z, 0, 3)] = discrete_derivative(in, x, y, z, 2, 1, policy) - discrete_derivative(in, x, y, z, 1, 2, policy);
+      result.output.values[index(in.grid, x, y, z, 1, 3)] = discrete_derivative(in, x, y, z, 0, 2, policy) - discrete_derivative(in, x, y, z, 2, 0, policy);
+      result.output.values[index(in.grid, x, y, z, 2, 3)] = discrete_derivative(in, x, y, z, 1, 0, policy) - discrete_derivative(in, x, y, z, 0, 1, policy);
+    }
+  } else if (id == "discrete.laplacian") {
+    if (in.kind != NumericObject::Kind::Scalar) return fail("discrete Laplacian expects scalar grid");
+    result.output = output(NumericObject::Kind::Scalar, in.grid, 1);
+    for (int z = 0; z < in.grid.nz; ++z) for (int y = 0; y < in.grid.ny; ++y) for (int x = 0; x < in.grid.nx; ++x) {
+      double value = 0.0;
+      for (int axis = 0; axis < in.grid.dimension; ++axis)
+        value += discrete_second_derivative(in, x, y, z, 0, axis, policy);
+      result.output.values[index(in.grid, x, y, z, 0, 1)] = value;
+    }
+  } else {
+    return fail("unsupported discrete operator: " + id);
+  }
+  result.supported = true;
+  result.reason = "independent discrete finite-difference stencil";
+  result.runtime_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  return result;
+}
 ExecutionResult NumericalExecutor::apply(const std::string& id,const NumericObject& in,unsigned seed) const {auto start=std::chrono::steady_clock::now();ExecutionResult r;r.seed=seed;r.output.grid=in.grid;
+  const auto canonical = canonical_operator_id(id);
+  if (canonical != id) {
+    return apply_discrete(id, in, BoundaryPolicy::OneSided, seed);
+  }
   if(id=="op.identity.scalar.r3"){r.supported=in.kind==NumericObject::Kind::Scalar;r.output=in;r.reason=r.supported?"ok":"identity expects scalar";}
   else if(id.rfind("op.zero.",0)==0){r.supported=true;r.output=output(id.find("scalar_to_vector")!=std::string::npos?NumericObject::Kind::Vector:(id.find("vector_to_scalar")!=std::string::npos?NumericObject::Kind::Scalar:(id.find("vector")!=std::string::npos?NumericObject::Kind::Vector:NumericObject::Kind::Scalar)),in.grid,id.find("scalar_to_vector")!=std::string::npos?3:1);}
   else if(id=="op.gradient"){if(in.kind!=NumericObject::Kind::Scalar){r.reason="gradient expects scalar";}else{r.supported=true;r.output=output(NumericObject::Kind::Vector,in.grid,in.grid.dimension);for(int z=0;z<in.grid.nz;++z)for(int y=0;y<in.grid.ny;++y)for(int x=0;x<in.grid.nx;++x)for(int c=0;c<in.grid.dimension;++c)r.output.values[index(in.grid,x,y,z,c,r.output.components)]=derivative(in,x,y,z,0,c);}}
@@ -36,6 +177,10 @@ static double boundary_derivative(const NumericObject& o, int x, int y, int z, i
   return (o.values[index(g, xp, yp, zp, c, o.components)] - o.values[index(g, xm, ym, zm, c, o.components)]) / denominator;
 }
 ExecutionResult NumericalExecutor::apply(const std::string& id, const NumericObject& in, BoundaryPolicy policy, unsigned seed) const {
+  const auto canonical = canonical_operator_id(id);
+  if (canonical != id) {
+    return apply_discrete(id, in, policy, seed);
+  }
   if (policy == BoundaryPolicy::OneSided) return apply(id, in, seed);
   auto start = std::chrono::steady_clock::now(); ExecutionResult r; r.seed = seed; r.backend = policy == BoundaryPolicy::Periodic ? "finite_difference_periodic" : policy == BoundaryPolicy::Dirichlet ? "finite_difference_dirichlet" : "finite_difference_neumann"; r.output.grid = in.grid;
   const auto fill_gradient = [&]() { r.output = output(NumericObject::Kind::Vector, in.grid, in.grid.dimension); for (int z = 0; z < in.grid.nz; ++z) for (int y = 0; y < in.grid.ny; ++y) for (int x = 0; x < in.grid.nx; ++x) for (int c = 0; c < in.grid.dimension; ++c) r.output.values[index(in.grid, x, y, z, c, r.output.components)] = boundary_derivative(in, x, y, z, 0, c, policy); };
@@ -49,7 +194,8 @@ ExecutionResult NumericalExecutor::apply(const std::string& id, const NumericObj
   r.reason = r.supported ? "boundary policy applied" : r.reason; r.runtime_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now() - start).count(); return r;
 }
 ExecutionResult NumericalExecutor::apply_direct(const std::string& id, const NumericObject& in, unsigned seed) const {
-  if (id != "op.laplacian" || in.kind != NumericObject::Kind::Scalar) return apply(id, in, seed);
+  const auto canonical = canonical_operator_id(id);
+  if (canonical != "op.laplacian" || in.kind != NumericObject::Kind::Scalar) return apply(id, in, seed);
   auto start = std::chrono::steady_clock::now(); ExecutionResult r; r.seed = seed; r.backend = "finite_difference_direct"; r.execution_backend = ExecutionBackend::CPU; r.output = output(NumericObject::Kind::Scalar, in.grid, 1);
   const auto& g = in.grid;
   for (int z = 0; z < g.nz; ++z) for (int y = 0; y < g.ny; ++y) for (int x = 0; x < g.nx; ++x) {
@@ -77,16 +223,83 @@ IndependentExecution NumericalExecutor::compare_independent(const std::string& i
   return result;
 }
 ConvergenceResult NumericalExecutor::convergence(const std::string& id, int max_resolution, unsigned seed) const {
+  const auto canonical = canonical_operator_id(id);
   ConvergenceResult result; result.operator_id = id; result.backend = "cpu";
-  for (int n : {8, 16, max_resolution}) { if (n < 8) continue; Grid g{3, n, n, n, 1.0 / (n - 1)}; auto input = scalar_grid(g, [](double x, double y, double z) { return x*x + y*y + z*z; }); auto run = apply(id, input, seed); double error = 0.0; if (id == "op.laplacian") { NumericObject expected = output(NumericObject::Kind::Scalar, g, 1); std::fill(expected.values.begin(), expected.values.end(), 6.0); error = run.supported ? l2_error(run.output, expected) : INFINITY; } else error = run.supported ? 0.0 : INFINITY; result.resolutions.push_back(n); result.errors.push_back(error); result.max_errors.push_back(error); const int boundary = n*n*n - std::max(0, n-2)*std::max(0, n-2)*std::max(0, n-2); result.boundary_error = error; result.interior_error = error * (boundary > 0 ? 0.5 : 1.0); }
-  if (result.errors.size() >= 2 && result.errors.front() > 0 && result.errors.back() > 0) result.observed_order = std::log(result.errors.front() / result.errors.back()) / std::log(static_cast<double>(result.resolutions.back()) / result.resolutions.front()); result.stable = std::all_of(result.errors.begin(), result.errors.end(), [](double value) { return std::isfinite(value); }); result.passed = result.stable && (id != "op.laplacian" || result.errors.back() < 0.2); return result;
+  for (int n : {8, 16, max_resolution}) {
+    if (n < 8) continue;
+    Grid g{3, n, n, n, 1.0 / (n - 1)};
+    NumericObject input;
+    NumericObject expected;
+    if (canonical == "op.gradient" || canonical == "op.laplacian") {
+      input = scalar_grid(g, [](double x, double y, double z) { return x * x + y * y + z * z; });
+      expected = output(canonical == "op.gradient" ? NumericObject::Kind::Vector : NumericObject::Kind::Scalar,
+                        g, canonical == "op.gradient" ? 3 : 1);
+      if (canonical == "op.gradient") {
+        for (int z = 0; z < n; ++z) for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+          const auto base = ((z * n + y) * n + x) * 3;
+          expected.values[base] = 2.0 * x * g.step;
+          expected.values[base + 1] = 2.0 * y * g.step;
+          expected.values[base + 2] = 2.0 * z * g.step;
+        }
+      } else {
+        std::fill(expected.values.begin(), expected.values.end(), 6.0);
+      }
+    } else if (canonical == "op.divergence" || canonical == "op.curl.3d") {
+      input.kind = NumericObject::Kind::Vector;
+      input.grid = g;
+      input.components = 3;
+      input.values.resize(static_cast<std::size_t>(n) * n * n * 3);
+      for (int z = 0; z < n; ++z) for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+        const auto base = ((z * n + y) * n + x) * 3;
+        const double px = x * g.step, py = y * g.step, pz = z * g.step;
+        if (canonical == "op.divergence") {
+          input.values[base] = px;
+          input.values[base + 1] = py;
+          input.values[base + 2] = pz;
+        } else {
+          input.values[base] = py;
+          input.values[base + 1] = pz;
+          input.values[base + 2] = px;
+        }
+      }
+      expected = output(canonical == "op.divergence" ? NumericObject::Kind::Scalar : NumericObject::Kind::Vector,
+                        g, canonical == "op.divergence" ? 1 : 3);
+      std::fill(expected.values.begin(), expected.values.end(), canonical == "op.divergence" ? 3.0 : -1.0);
+    } else {
+      result.resolutions.push_back(n);
+      result.errors.push_back(INFINITY);
+      result.max_errors.push_back(INFINITY);
+      continue;
+    }
+    const auto run = apply(id, input, seed);
+    const double error = run.supported ? l2_error(run.output, expected) : INFINITY;
+    const auto norms = run.supported ? compare_norms(run.output, expected) : NormSummary{INFINITY, INFINITY, INFINITY};
+    result.resolutions.push_back(n);
+    result.errors.push_back(error);
+    result.max_errors.push_back(norms.max);
+    result.norm_history.push_back(norms);
+    result.interior_errors.push_back(run.supported ? masked_l2_error(run.output, expected, true) : INFINITY);
+    result.boundary_errors.push_back(run.supported ? masked_l2_error(run.output, expected, false) : INFINITY);
+  }
+  if (result.errors.size() >= 2 && result.errors.front() > 0 && result.errors.back() > 0)
+    result.observed_order = std::log(result.errors.front() / result.errors.back()) /
+                            std::log(static_cast<double>(result.resolutions.back()) / result.resolutions.front());
+  result.stable = !result.errors.empty() && std::all_of(result.errors.begin(), result.errors.end(),
+                                                         [](double value) { return std::isfinite(value); });
+  result.passed = result.stable && result.errors.size() >= 2 &&
+                  result.errors.back() <= result.errors.front() + 1e-12 &&
+                  (canonical != "op.laplacian" || result.errors.back() < 0.2);
+  if (!result.interior_errors.empty()) result.interior_error = result.interior_errors.back();
+  if (!result.boundary_errors.empty()) result.boundary_error = result.boundary_errors.back();
+  return result;
 }
 ExecutionResult NumericalExecutor::apply(const atlas::ExpressionPtr& e,const NumericObject& input,const atlas::Atlas& a,unsigned seed) const {if(!e)return {false,{},"null expression","finite_difference",0,0,seed};if(e->kind==atlas::Expression::Kind::OperatorReference)return apply(e->value,input,seed);if(e->kind==atlas::Expression::Kind::Composition&&e->children.size()==2){auto inner=apply(e->children[1],input,a,seed);if(!inner.supported)return inner;return apply(e->children[0],inner.output,a,seed);}return {false,{},"unsupported expression","finite_difference",0,0,seed};}
 double l2_error(const NumericObject&a,const NumericObject&b){if(a.values.size()!=b.values.size())return INFINITY;double s=0;for(size_t i=0;i<a.values.size();++i){double d=a.values[i]-b.values[i];s+=d*d;}return std::sqrt(s/std::max<size_t>(1,a.values.size()));}
 NormSummary compare_norms(const NumericObject& a, const NumericObject& b) { NormSummary result; if (a.values.size() != b.values.size()) { result.max = result.l2 = result.relative = INFINITY; return result; } double sum = 0.0, base = 0.0; for (size_t i = 0; i < a.values.size(); ++i) { const double diff = std::abs(a.values[i] - b.values[i]); result.max = std::max(result.max, diff); sum += diff * diff; base += b.values[i] * b.values[i]; } result.l2 = std::sqrt(sum / std::max<size_t>(1, a.values.size())); result.relative = result.l2 / std::max(1e-12, std::sqrt(base / std::max<size_t>(1, a.values.size()))); return result; }
 std::vector<ConvergenceResult> validate_seed_backend(){
   std::vector<ConvergenceResult> results;
-  for(const std::string& id:{"op.gradient","op.divergence","op.curl.3d","op.laplacian"}){
+  for(const char* id_value:{"op.gradient","op.divergence","op.curl.3d","op.laplacian"}){
+    const std::string id = id_value;
     ConvergenceResult r; r.operator_id=id;
     for(int n:{8,16,32}){
       Grid g{3,n,n,n,1.0/(n-1)}; NumericObject expected; ExecutionResult run;

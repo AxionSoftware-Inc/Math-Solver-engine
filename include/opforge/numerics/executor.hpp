@@ -15,10 +15,14 @@ struct NormSummary { double max{0}, l2{0}, relative{0}; NormKind primary{NormKin
 struct IndependentExecution { ExecutionResult direct, composed; NormSummary discrepancy, whole_discrepancy, interior_discrepancy, boundary_discrepancy; bool shared_backend{false}; std::string route, independence_note; };
 struct ConvergenceResult { std::string operator_id; std::vector<int> resolutions; std::vector<double> errors; std::vector<double> max_errors; std::vector<double> interior_errors, boundary_errors; std::vector<NormSummary> norm_history; double observed_order{0}; bool passed{false}; bool stable{false}; double boundary_error{0}, interior_error{0}; std::string backend{"cpu"}; };
 NumericObject scalar_grid(const Grid&, const std::function<double(double,double,double)>&);
+std::string canonical_operator_id(const std::string&);
 class NumericalExecutor {
 public:
   ExecutionResult apply(const std::string& operator_id, const NumericObject& input, unsigned seed=0) const;
   ExecutionResult apply(const std::string& operator_id, const NumericObject& input, BoundaryPolicy policy, unsigned seed=0) const;
+  ExecutionResult apply_discrete(const std::string& operator_id, const NumericObject& input,
+                                 BoundaryPolicy policy = BoundaryPolicy::OneSided,
+                                 unsigned seed = 0) const;
   ExecutionResult apply(const atlas::ExpressionPtr&, const NumericObject& input, const atlas::Atlas&, unsigned seed=0) const;
   ExecutionResult apply_direct(const std::string& operator_id, const NumericObject& input, unsigned seed=0) const;
   IndependentExecution compare_independent(const std::string& operator_id, const NumericObject& input, unsigned seed=0) const;

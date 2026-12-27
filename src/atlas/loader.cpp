@@ -109,12 +109,14 @@ private:
     fail("unterminated string");
   }
   JsonValue parse_array() {
-    if (!consume('[')) fail("expected array"); JsonValue value; value.kind=JsonValue::Kind::Array; whitespace();
+    if (!consume('[')) fail("expected array");
+    JsonValue value; value.kind=JsonValue::Kind::Array; whitespace();
     if (consume(']')) return value;
     while (true) { value.array.push_back(parse_value()); if (consume(']')) return value; if (!consume(',')) fail("expected comma"); }
   }
   JsonValue parse_object() {
-    if (!consume('{')) fail("expected object"); JsonValue value; value.kind=JsonValue::Kind::Object; whitespace();
+    if (!consume('{')) fail("expected object");
+    JsonValue value; value.kind=JsonValue::Kind::Object; whitespace();
     if (consume('}')) return value;
     while (true) {
       const auto key=parse_string();
@@ -127,7 +129,7 @@ private:
   }
 };
 
-const JsonValue* member(const JsonValue& object, const std::string& name) {
+  const JsonValue* member(const JsonValue& object, const std::string& name) {
   const auto it=object.object.find(name); return it==object.object.end()?nullptr:&it->second;
 }
 bool has_member(const JsonValue& object, const std::string& name) { return member(object, name) != nullptr; }
@@ -135,7 +137,7 @@ std::string string_value(const JsonValue& object, const std::string& name, const
 bool boolean_value(const JsonValue& object, const std::string& name, bool fallback) { const auto* value=member(object,name); return value&&value->kind==JsonValue::Kind::Boolean?value->boolean:fallback; }
 int integer_value(const JsonValue& object, const std::string& name, int fallback) { const auto* value=member(object,name); return value&&value->kind==JsonValue::Kind::Number?static_cast<int>(value->number):fallback; }
 std::vector<std::string> string_array(const JsonValue& object, const std::string& name) { std::vector<std::string> values; const auto* value=member(object,name); if(!value||value->kind!=JsonValue::Kind::Array)return values; for(const auto& item:value->array)if(item.kind==JsonValue::Kind::String)values.push_back(item.string); return values; }
-const std::vector<JsonValue>& object_array(const JsonValue& object, const std::string& name) { static const std::vector<JsonValue> empty; const auto* value=member(object,name); return value&&value->kind==JsonValue::Kind::Array?value->array:empty; }
+  const std::vector<JsonValue>& object_array(const JsonValue& object, const std::string& name) { static const std::vector<JsonValue> empty; const auto* value=member(object,name); return value&&value->kind==JsonValue::Kind::Array?value->array:empty; }
 
 std::string expression_key(const ExpressionPtr& expression) {
   if (!expression) return "<null>";
@@ -225,8 +227,18 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
       if (entry.path().extension() == ".json" && !excluded_files.contains(entry.path().filename().string())) files.push_back(entry.path());
     }
+  } else {
+    throw std::runtime_error("Atlas path does not exist or is not a regular file/directory: " + path);
   }
-  std::sort(files.begin(), files.end());
+  std::sort(files.begin(), files.end(), [](const auto& left, const auto& right) {
+    const bool left_legacy_spaces = left.filename() == "form_spaces_v012.json";
+    const bool right_legacy_spaces = right.filename() == "form_spaces_v012.json";
+    if (left_legacy_spaces != right_legacy_spaces) return !left_legacy_spaces;
+    return left < right;
+  });
+  if (files.empty()) {
+    throw std::runtime_error("Atlas path contains no JSON files: " + path);
+  }
 
   std::vector<PendingRelation> pending_relations;
   std::vector<PendingIdentity> pending_identities;
@@ -239,7 +251,9 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
     if (!valid_json_shape(text)) throw std::runtime_error("invalid JSON document: " + file.string());
     const JsonValue document = JsonParser(text).parse();
 
-    for (const auto& item : object_array(document, "spaces")) {
+    const std::string spaces_key = "spaces";
+    const auto& space_items = object_array(document, spaces_key);
+    for (const auto& item : space_items) {
       const auto id = string_value(item, "id");
       const auto name = string_value(item, "name");
       if (id.empty() || name.empty()) throw std::runtime_error("Atlas space is missing id/name: " + file.string());
@@ -258,19 +272,29 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
       space.orientation_explicit = has_member(item, "orientation");
       space.boundary = boolean_value(item, "boundary", false);
       space.boundary_explicit = has_member(item, "boundary");
-      space.continuous = boolean_value(item, "continuous", true);
+      const bool inferred_discrete = id.rfind("grid.", 0) == 0 ||
+                                     id.rfind("graph.", 0) == 0 ||
+                                     id.rfind("simplicial.", 0) == 0;
+      space.continuous = boolean_value(item, "continuous", !inferred_discrete);
       space.continuous_explicit = has_member(item, "continuous");
-      space.discrete = boolean_value(item, "discrete", false);
+      space.discrete = boolean_value(item, "discrete", inferred_discrete);
       space.discrete_explicit = has_member(item, "discrete");
       space.geometry_regime = string_value(item, "geometry_regime", "euclidean_flat");
       space.geometry_explicit = has_member(item, "geometry_regime");
       const auto scalar = string_value(item, "scalar_field");
       if (scalar == "complex") space.scalar_field = ScalarField::Complex;
       space.scalar_field_explicit = !scalar.empty();
-      atlas.add_space(std::move(space));
+      // form_spaces_v012 is a legacy compatibility module. Its generic
+      // form.m.k entry is intentionally superseded by spaces_extended.json.
+      if (file.filename() == "form_spaces_v012.json" && atlas.find_space(id)) continue;
+      if (!atlas.add_space(std::move(space))) {
+        throw std::runtime_error("duplicate Atlas space in " + file.string() + ": " + id);
+      }
     }
 
-    for (const auto& item : object_array(document, "operators")) {
+    const std::string operators_key = "operators";
+    const auto& operator_items = object_array(document, operators_key);
+    for (const auto& item : operator_items) {
       OperatorRecord record;
       record.id = string_value(item, "id");
       record.name = string_value(item, "name");
@@ -318,7 +342,9 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
       }
     }
 
-    for (const auto& item : object_array(document, "relations")) {
+    const std::string relations_key = "relations";
+    const auto& relation_items = object_array(document, relations_key);
+    for (const auto& item : relation_items) {
       const auto source = string_value(item, "from");
       const auto kind = string_value(item, "kind");
       const auto target = string_value(item, "to");
@@ -328,7 +354,9 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
                                    string_value(item, "provenance")});
     }
 
-    for (const auto& object : object_array(document, "identities")) {
+    const std::string identities_key = "identities";
+    const auto& identity_items = object_array(document, identities_key);
+    for (const auto& object : identity_items) {
       PendingIdentity item;
       item.id = string_value(object, "id");
       item.name = string_value(object, "name");
@@ -356,7 +384,9 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
       pending_identities.push_back(std::move(item));
     }
     if (file.stem() == "identity_assumptions" || file.stem() == "identities_v012" || file.stem() == "semantic_densification_v013") {
-      for (const auto& item : object_array(document, "identity_metadata")) {
+      const std::string identity_metadata_key = "identity_metadata";
+      const auto& identity_metadata_items = object_array(document, identity_metadata_key);
+      for (const auto& item : identity_metadata_items) {
         PendingIdentityMetadata metadata;
         metadata.id = string_value(item, "id");
         if (metadata.id.empty()) throw std::runtime_error("Atlas identity metadata is missing id: " + file.string());
@@ -381,8 +411,19 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
 
   for (const auto& relation : pending_relations) {
     const auto provenance = relation.provenance.empty() ? "imported_relation" : relation.provenance;
-    atlas.add_relation(relation.source, {relation_kind(relation.kind), relation.target,
-                                         relation.condition, provenance});
+    const auto kind = relation_kind(relation.kind);
+    const auto* source = atlas.find(relation.source);
+    if (!source) {
+      throw std::runtime_error("Atlas relation has unknown source: " + relation.source);
+    }
+    const bool duplicate = std::any_of(source->relations.begin(), source->relations.end(),
+                                       [&](const auto& existing) {
+                                         return existing.kind == kind && existing.target_id == relation.target;
+                                       });
+    if (duplicate) continue;
+    if (!atlas.add_relation(relation.source, {kind, relation.target, relation.condition, provenance})) {
+      throw std::runtime_error("Atlas relation rejected: " + relation.source + " -> " + relation.target);
+    }
   }
   for (const auto& pending : pending_identities) {
     Identity identity;
@@ -446,7 +487,13 @@ Atlas AtlasLoader::load_excluding(const std::string& path, const std::set<std::s
           return existing.executable_equality &&
                  expression_key(existing.left) + "=" + expression_key(existing.right) == identity_key;
         });
-    if (!duplicate_semantic) atlas.add_identity(std::move(identity));
+    if (!duplicate_semantic && !atlas.add_identity(std::move(identity))) {
+      throw std::runtime_error("duplicate Atlas identity: " + pending.id);
+    }
+  }
+  const auto issues = atlas.validate();
+  if (!issues.empty()) {
+    throw std::runtime_error("Atlas validation failed after import: " + issues.front().code + ": " + issues.front().message);
   }
   return atlas;
 }

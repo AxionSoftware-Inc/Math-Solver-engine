@@ -1,4 +1,5 @@
 #include "opforge/proof/planning.hpp"
+#include "opforge/utility/json.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1574,9 +1575,9 @@ std::string export_text(const ProofPlan& plan) {
 
 std::string export_json(const ProofPlan& plan) {
   std::ostringstream out;
-  out << "{\"id\":\"" << plan.id << "\",\"status\":\"" << to_string(plan.status)
-      << "\",\"status_reason\":\"" << plan.status_reason << "\",\"required_evidence\":\""
-      << to_string(plan.required_evidence) << "\",\"candidate\":\"" << plan.structural_candidate_id
+  out << "{\"id\":\"" << utility::json_escape(plan.id) << "\",\"status\":\"" << to_string(plan.status)
+      << "\",\"status_reason\":\"" << utility::json_escape(plan.status_reason) << "\",\"required_evidence\":\""
+      << to_string(plan.required_evidence) << "\",\"candidate\":\"" << utility::json_escape(plan.structural_candidate_id)
       << "\",\"generated\":" << plan.accounting.generated_obligations << ",\"unique\":"
       << plan.accounting.unique_obligations << ",\"duplicates\":" << plan.accounting.duplicate_obligations
       << ",\"discharged\":" << plan.accounting.automatically_discharged << ",\"open\":" << plan.accounting.open
@@ -1607,17 +1608,17 @@ std::string export_json(const Layer18BenchmarkReport& report) {
   out << "{\"outcomes\":[";
   for (std::size_t index = 0; index < report.outcomes.size(); ++index) {
     if (index) out << ',';
-    out << "{\"id\":\"" << report.outcomes[index].id << "\",\"category\":\""
-        << report.outcomes[index].category << "\",\"plan\":" << export_json(report.outcomes[index].plan) << "}";
+    out << "{\"id\":\"" << utility::json_escape(report.outcomes[index].id) << "\",\"category\":\""
+        << utility::json_escape(report.outcomes[index].category) << "\",\"plan\":" << export_json(report.outcomes[index].plan) << "}";
   }
   out << "],\"indexed\":" << export_json(report.indexed_plan) << ",\"negative_controls\":[";
   for (std::size_t index = 0; index < report.negative_controls.size(); ++index) {
     if (index) out << ',';
-    out << "{\"id\":\"" << report.negative_controls[index].id << "\",\"category\":\""
-        << report.negative_controls[index].category << "\",\"plan\":"
+    out << "{\"id\":\"" << utility::json_escape(report.negative_controls[index].id) << "\",\"category\":\""
+        << utility::json_escape(report.negative_controls[index].category) << "\",\"plan\":"
         << export_json(report.negative_controls[index].plan) << "}";
   }
-  out << "],\"digest\":\"" << report.deterministic_digest << "\"}";
+  out << "],\"digest\":\"" << utility::json_escape(report.deterministic_digest) << "\"}";
   return out.str();
 }
 

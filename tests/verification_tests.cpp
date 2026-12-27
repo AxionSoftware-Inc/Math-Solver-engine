@@ -1,6 +1,7 @@
 #include "opforge/verification/layer19.hpp"
 
 #include <cassert>
+#include <algorithm>
 #include <string>
 
 using namespace opforge;

@@ -4,9 +4,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(OPFORGE_BUILD_TESTS "Build tests" ON)
-add_library(opforge_core src/atlas/atlas.cpp src/atlas/validation.cpp src/atlas/loader.cpp src/atlas/geometry.cpp src/discovery/composition.cpp src/atlas/seed.cpp src/patterns/analyzer.cpp src/patterns/meta.cpp src/synthesis/candidate.cpp src/synthesis/registry.cpp src/synthesis/goal.cpp src/synthesis/schema.cpp src/research/evaluation.cpp src/research/residual.cpp src/research/oracles.cpp src/research/structure_analysis.cpp src/research/scientific.cpp src/research/deep.cpp src/research/campaign.cpp src/axiomatic/engine.cpp src/axiomatic/unknown.cpp src/semantic/core.cpp src/semantic/closure.cpp src/semantic/layer23.cpp src/search/quotient.cpp src/search/layer24.cpp src/search/layer24_report.cpp src/reasoning/bidirectional.cpp src/proof/planning.cpp src/verification/layer19.cpp src/utility/layer20.cpp src/generation/layer21.cpp src/constraints/layer22.cpp src/analogy/engine.cpp src/numerics/executor.cpp src/numerics/adversarial.cpp src/numerics/truth.cpp src/numerics/curved.cpp src/benchmarks/rediscovery.cpp src/benchmarks/residual.cpp src/benchmarks/schema.cpp src/benchmarks/geometry.cpp)
+add_library(opforge_core src/atlas/atlas.cpp src/atlas/validation.cpp src/atlas/loader.cpp src/atlas/geometry.cpp src/discovery/composition.cpp src/atlas/seed.cpp src/patterns/analyzer.cpp src/patterns/meta.cpp src/synthesis/candidate.cpp src/synthesis/registry.cpp src/synthesis/goal.cpp src/synthesis/schema.cpp src/research/evaluation.cpp src/research/residual.cpp src/research/oracles.cpp src/research/structure_analysis.cpp src/research/scientific.cpp src/research/deep.cpp src/research/campaign.cpp src/axiomatic/engine.cpp src/axiomatic/unknown.cpp src/semantic/core.cpp src/semantic/closure.cpp src/semantic/layer23.cpp src/search/quotient.cpp src/search/layer24.cpp src/search/layer24_report.cpp src/reasoning/bidirectional.cpp src/proof/planning.cpp src/verification/layer19.cpp src/utility/layer20.cpp src/generation/layer21.cpp src/constraints/layer22.cpp src/analogy/engine.cpp src/numerics/executor.cpp src/numerics/operator_audit.cpp src/numerics/adversarial.cpp src/numerics/truth.cpp src/numerics/curved.cpp src/benchmarks/rediscovery.cpp src/benchmarks/residual.cpp src/benchmarks/schema.cpp src/benchmarks/geometry.cpp)
 target_include_directories(opforge_core PUBLIC include)
 target_compile_options(opforge_core PRIVATE -Wall -Wextra -Wpedantic)
+# Atlas fixtures intentionally use short aggregate initializers; omitted optional
+# metadata members are value-initialized and have safe defaults.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(opforge_core PRIVATE -Wno-missing-field-initializers)
+endif()
 # The quotient path is intentionally exercised at million-scale in the
 # deterministic stress benchmark; keep its streaming hot path optimized even
 # when the repository's default build type is unoptimized.
@@ -15,6 +20,11 @@ add_executable(opforge_demo src/main.cpp)
 target_link_libraries(opforge_demo PRIVATE opforge_core)
 add_executable(opforge src/cli/main.cpp)
 target_link_libraries(opforge PRIVATE opforge_core)
+add_custom_target(opforge_pde_audit
+  COMMAND opforge audit --atlas ${CMAKE_SOURCE_DIR}/atlas --strict --report ${CMAKE_BINARY_DIR}/operator-audit.json
+  DEPENDS opforge
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+  COMMENT "Running the PDE operator consistency audit")
 if(OPFORGE_BUILD_TESTS)
   enable_testing()
   add_executable(opforge_tests tests/atlas_tests.cpp)
@@ -44,12 +54,17 @@ if(OPFORGE_BUILD_TESTS)
   target_link_libraries(opforge_rich_semantics_tests PRIVATE opforge_core)
   add_executable(opforge_search_scalability_tests tests/search_scalability_tests.cpp)
   target_link_libraries(opforge_search_scalability_tests PRIVATE opforge_core)
+  add_executable(opforge_operator_audit_tests tests/operator_audit_tests.cpp)
+  target_link_libraries(opforge_operator_audit_tests PRIVATE opforge_core)
   add_test(NAME opforge_verification_tests COMMAND opforge_verification_tests)
   add_test(NAME opforge_utility_tests COMMAND opforge_utility_tests)
   add_test(NAME opforge_generation_tests COMMAND opforge_generation_tests)
   add_test(NAME opforge_constraint_guided_tests COMMAND opforge_constraint_guided_tests)
   add_test(NAME opforge_rich_semantics_tests COMMAND opforge_rich_semantics_tests)
   add_test(NAME opforge_search_scalability_tests COMMAND opforge_search_scalability_tests)
+  add_test(NAME opforge_operator_audit_tests COMMAND opforge_operator_audit_tests)
+  add_test(NAME opforge_pde_operator_audit
+           COMMAND opforge audit --atlas ${CMAKE_SOURCE_DIR}/atlas --strict --max-resolution 16)
   set_tests_properties(opforge_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   set_tests_properties(opforge_semantic_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   set_tests_properties(opforge_quotient_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -61,4 +76,21 @@ if(OPFORGE_BUILD_TESTS)
   set_tests_properties(opforge_constraint_guided_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   set_tests_properties(opforge_rich_semantics_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   set_tests_properties(opforge_search_scalability_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(opforge_operator_audit_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(opforge_pde_operator_audit PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(
+    opforge_tests opforge_semantic_tests opforge_quotient_tests
+    opforge_bidirectional_tests opforge_proof_planning_tests
+    opforge_verification_tests opforge_utility_tests opforge_generation_tests
+    opforge_constraint_guided_tests opforge_rich_semantics_tests
+    opforge_search_scalability_tests opforge_operator_audit_tests
+    opforge_pde_operator_audit
+    PROPERTIES TIMEOUT 120)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME opforge_solver_adapter_tests
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/solver_adapter_tests.py)
+    set_tests_properties(opforge_solver_adapter_tests PROPERTIES
+                         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 30)
+  endif()
 endif()

@@ -1554,14 +1554,14 @@ std::string export_json(const Layer17BenchmarkReport& report) {
   out << "{\"positive\":[";
   for (std::size_t index = 0; index < report.positive.size(); ++index) {
     if (index) out << ',';
-    out << "{\"id\":\"" << report.positive[index].id << "\",\"category\":\""
-        << report.positive[index].category << "\",\"result\":" << export_json(report.positive[index].result) << "}";
+    out << "{\"id\":\"" << json_escape(report.positive[index].id) << "\",\"category\":\""
+        << json_escape(report.positive[index].category) << "\",\"result\":" << export_json(report.positive[index].result) << "}";
   }
   out << "],\"negative\":[";
   for (std::size_t index = 0; index < report.negative.size(); ++index) {
     if (index) out << ',';
-    out << "{\"id\":\"" << report.negative[index].id << "\",\"category\":\""
-        << report.negative[index].category << "\",\"result\":" << export_json(report.negative[index].result) << "}";
+    out << "{\"id\":\"" << json_escape(report.negative[index].id) << "\",\"category\":\""
+        << json_escape(report.negative[index].category) << "\",\"result\":" << export_json(report.negative[index].result) << "}";
   }
   out << "],\"finite_exhaustive\":" << export_json(report.finite_exhaustive)
       << ",\"finite_budgeted\":" << export_json(report.finite_budgeted)

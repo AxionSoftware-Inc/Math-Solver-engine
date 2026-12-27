@@ -16,18 +16,19 @@ double order_from(const std::vector<double>& errors, const std::vector<int>& res
 }
 
 AnalyticCase AnalyticReferenceSuite::make(const std::string& id, const Grid& g) const {
+  const auto canonical = canonical_operator_id(id);
   AnalyticCase result; result.id = "analytic.trigonometric." + id; result.operator_id = id; result.family = "trigonometric"; result.construction = "f(x,y,z)=sin(x)cos(y)+sin(z) and exact derivatives";
-  if (id == "op.gradient" || id == "op.laplacian" || id == "op.hessian") {
+  if (canonical == "op.gradient" || canonical == "op.laplacian" || canonical == "op.hessian") {
     result.input = scalar_grid(g, [](double x, double y, double z) { return std::sin(x) * std::cos(y) + std::sin(z); });
-    if (id == "op.gradient") { result.expected = vector_object(g); for (int z=0;z<g.nz;++z) for (int y=0;y<g.ny;++y) for (int x=0;x<g.nx;++x) { const double X=x*g.step,Y=y*g.step,Z=z*g.step; put(result.expected,x,y,z,0,std::cos(X)*std::cos(Y)); put(result.expected,x,y,z,1,-std::sin(X)*std::sin(Y)); put(result.expected,x,y,z,2,std::cos(Z)); } }
-    if (id == "op.laplacian") result.expected = scalar_grid(g, [](double x, double y, double z) { return -2.0 * std::sin(x) * std::cos(y) - std::sin(z); });
-    if (id == "op.hessian") { result.expected = matrix_object(g, g.dimension * g.dimension); for (int z=0;z<g.nz;++z) for (int y=0;y<g.ny;++y) for (int x=0;x<g.nx;++x) { const double X=x*g.step,Y=y*g.step,Z=z*g.step; put(result.expected,x,y,z,0,-std::sin(X)*std::cos(Y)); put(result.expected,x,y,z,1,-std::cos(X)*std::sin(Y)); put(result.expected,x,y,z,3,-std::cos(X)*std::sin(Y)); put(result.expected,x,y,z,4,-std::sin(X)*std::cos(Y)); put(result.expected,x,y,z,8,-std::sin(Z)); } }
-  } else if (id == "op.divergence" || id == "op.jacobian") {
+    if (canonical == "op.gradient") { result.expected = vector_object(g); for (int z=0;z<g.nz;++z) for (int y=0;y<g.ny;++y) for (int x=0;x<g.nx;++x) { const double X=x*g.step,Y=y*g.step,Z=z*g.step; put(result.expected,x,y,z,0,std::cos(X)*std::cos(Y)); put(result.expected,x,y,z,1,-std::sin(X)*std::sin(Y)); put(result.expected,x,y,z,2,std::cos(Z)); } }
+    if (canonical == "op.laplacian") result.expected = scalar_grid(g, [](double x, double y, double z) { return -2.0 * std::sin(x) * std::cos(y) - std::sin(z); });
+    if (canonical == "op.hessian") { result.expected = matrix_object(g, g.dimension * g.dimension); for (int z=0;z<g.nz;++z) for (int y=0;y<g.ny;++y) for (int x=0;x<g.nx;++x) { const double X=x*g.step,Y=y*g.step,Z=z*g.step; put(result.expected,x,y,z,0,-std::sin(X)*std::cos(Y)); put(result.expected,x,y,z,1,-std::cos(X)*std::sin(Y)); put(result.expected,x,y,z,3,-std::cos(X)*std::sin(Y)); put(result.expected,x,y,z,4,-std::sin(X)*std::cos(Y)); put(result.expected,x,y,z,8,-std::sin(Z)); } }
+  } else if (canonical == "op.divergence" || canonical == "op.jacobian") {
     result.construction = "V=(sin(x),cos(y),sin(z)) with exact divergence/Jacobian"; result.input = vector_object(g);
     for (int z=0;z<g.nz;++z) for (int y=0;y<g.ny;++y) for (int x=0;x<g.nx;++x) { const double X=x*g.step,Y=y*g.step,Z=z*g.step; put(result.input,x,y,z,0,std::sin(X)); put(result.input,x,y,z,1,std::cos(Y)); put(result.input,x,y,z,2,std::sin(Z)); }
-    if (id == "op.divergence") result.expected = scalar_grid(g, [](double x, double y, double z) { return std::cos(x) - std::sin(y) + std::cos(z); });
+    if (canonical == "op.divergence") result.expected = scalar_grid(g, [](double x, double y, double z) { return std::cos(x) - std::sin(y) + std::cos(z); });
     else { result.expected = matrix_object(g, g.dimension * g.dimension); for (int z=0;z<g.nz;++z) for (int y=0;y<g.ny;++y) for (int x=0;x<g.nx;++x) { put(result.expected,x,y,z,0,std::cos(x*g.step)); put(result.expected,x,y,z,4,-std::sin(y*g.step)); put(result.expected,x,y,z,8,std::cos(z*g.step)); } }
-  } else if (id == "op.curl.3d") {
+  } else if (canonical == "op.curl.3d") {
     result.construction = "V=(0,0,sin(x)cos(y)) with exact curl"; result.input = vector_object(g); result.expected = vector_object(g);
     for (int z=0;z<g.nz;++z) for (int y=0;y<g.ny;++y) for (int x=0;x<g.nx;++x) { const double X=x*g.step,Y=y*g.step; put(result.input,x,y,z,2,std::sin(X)*std::cos(Y)); put(result.expected,x,y,z,0,-std::sin(X)*std::sin(Y)); put(result.expected,x,y,z,1,-std::cos(X)*std::cos(Y)); }
   }

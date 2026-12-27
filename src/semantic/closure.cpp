@@ -239,7 +239,9 @@ std::vector<PredictionOpportunity> ConsequenceClosureEngine::opportunities(const
 RealBenchmarkReport ConsequenceClosureEngine::run_real_benchmark_v2(const atlas::Atlas& source, const ClosureConfig& config) const {
   RealBenchmarkReport report; const auto full = close(source, config); report.opportunities = opportunities(full); int limit = 0;
   for (const auto& opportunity : report.opportunities) {
-    if (limit++ >= 12) break; const auto* target = identity_by_id(full.closed_atlas, opportunity.target_identity); if (!target) continue;
+    if (limit++ >= 12) break;
+    const auto* target = identity_by_id(full.closed_atlas, opportunity.target_identity);
+    if (!target) continue;
     WithholdingCase test; test.id = opportunity.id; test.category = opportunity.category; test.difficulty = opportunity.difficulty; test.hidden_target = canonical_identity(*target); test.visible_premises = opportunity.visible_premises; test.assumptions = opportunity.assumptions; test.premise_count = static_cast<int>(opportunity.visible_premises.size());
     const auto visible = full.closed_atlas.without_identities({target->id});
     for (const auto& identity : visible.identities()) if (identity.executable_equality && canonical_identity(identity) == test.hidden_target) { test.leakage_free = false; ++report.leakage_failures; }
